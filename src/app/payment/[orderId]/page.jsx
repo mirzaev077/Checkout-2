@@ -46,76 +46,134 @@ function PaymentForm({ orderId, clientSecret, orderItems, total }) {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handlePayment = async (e) => {
-    e.preventDefault();
+ const handlePayment = async (e) => {
+  e.preventDefault();
 
-    if (!stripe || !elements) {
-      toast.error('Stripe not loaded');
-      return;
-    }
+  if (!stripe || !elements) {
+    toast.error('Stripe not loaded');
+    return;
+  }
 
-    // Validate form
-    if (!formData.firstName || !formData.lastName || !formData.email) {
-      toast.error('Iltimos barcha maydonlarni to\'ldiring');
-      return;
-    }
+  // Validate form
+  if (!formData.firstName || !formData.lastName || !formData.email) {
+    toast.error('Iltimos barcha maydonlarni to\'ldiring');
+    return;
+  }
 
-    setIsProcessing(true);
-    setErrorMessage('');
+  setIsProcessing(true);
+  setErrorMessage('');
 
-    try {
-      // ✅ XAVFSIZ: CardElement orqali payment
-      const { paymentIntent, error } = await stripe.confirmCardPayment(clientSecret, {
-        payment_method: {
-          card: elements.getElement(CardElement),
-          billing_details: {
-            name: `${formData.firstName} ${formData.lastName}`,
-            email: formData.email,
-            address: {
-              line1: formData.address,
-              city: formData.city,
-              postal_code: formData.zipCode
-            }
+  try {
+    toast.loading('To\'lov jarayonida...');
+
+    const { paymentIntent, error } = await stripe.confirmCardPayment(clientSecret, {
+      payment_method: {
+        card: elements.getElement(CardElement),
+        billing_details: {
+          name: `${formData.firstName} ${formData.lastName}`,
+          email: formData.email,
+          address: {
+            line1: formData.address,
+            city: formData.city,
+            postal_code: formData.zipCode
           }
         }
-      });
-
-      if (error) {
-        setErrorMessage(error.message);
-        toast.error('To\'lov xatosi: ' + error.message);
-        setIsProcessing(false);
-        return;
       }
+    });
 
-      if (paymentIntent.status === 'succeeded') {
-        toast.success('✅ To\'lov muvaffaqiyatli amalga oshdi!');
-        
-        // Update order status
-        try {
-          await fetch(`${API_URL}/orders/${orderId}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'paid' })
-          });
-        } catch (err) {
-          console.warn('Order update warning:', err);
-        }
-
-        setTimeout(() => {
-          window.location.href = `/success?orderId=${orderId}`;
-        }, 1500);
-      } else if (paymentIntent.status === 'requires_action') {
-        toast.error('3D Secure authentication kerak');
-      } else {
-        toast.error('To\'lov bajarilmadi');
-      }
-    } catch (error) {
+    if (error) {
       console.error('Payment error:', error);
-      toast.error('Xato: ' + error.message);
-    } finally {
+      setErrorMessage(error.message);
+      toast.error('To\'lov xatosi: ' + error.message);
+      setIsProcessing(false);
+      return;
+    }
+
+    console.log('✅ PaymentIntent status:', paymentIntent.status);
+
+    if (paymentIntent.status === 'succeeded') {
+      toast.success('✅ To\'lov muvaffaqiyatli amalga oshdi!');
+      
+      // ✅ Backend'ga order statusini yangilovchi so'rov
+      try {
+        const updateResponse = await fetch(`${API_URL}/orders/${orderId}`, {
+          method: 'PATCH',
+          headers: { 
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ 
+            status: 'paid',
+            customerEmail: formData.email,
+            billingDetails: {
+              firstName: formData.firstName,
+              lastName: formData.lastName,
+              address: formData.address,
+              city: formData.city,
+              zipCode: formData.zipCode
+            }
+          })
+        });
+
+        if (!updateResponse.ok) {
+          console.warn('⚠️ Order status update failed, but payment succeeded');
+        } else {
+          const updateData = await updateResponse.json();
+          console.log('✅ Order status updated:', updateData);
+        }
+      } catch (updateErr) {
+        console.warn('⚠️ Order update error (payment still succeeded):', updateErr);
+      }
+
+      // Success sahifasiga yo'naltirish
+      setTimeout(() => {
+        window.location.href = `/success?orderId=${orderId}&amount=${(total / 100).toFixed(2)}`;
+      }, 1500);
+
+    } else if (paymentIntent.status === 'requires_action') {
+      toast.error('3D Secure authentication kerak');
+      setIsProcessing(false);
+    } else if (paymentIntent.status === 'processing') {
+      toast.loading('To\'lov qayta ishlanmoqda...');
+      
+      // Polling - statusni tekshirish
+      let attempts = 0;
+      const maxAttempts = 10;
+      
+      const checkStatus = setInterval(async () => {
+        attempts++;
+        
+        try {
+          const orderResponse = await fetch(`${API_URL}/orders/${orderId}`);
+          const orderData = await orderResponse.json();
+          
+          if (orderData.paymentIntent?.status === 'succeeded') {
+            clearInterval(checkStatus);
+            toast.success('✅ To\'lov muvaffaqiyatli amalga oshdi!');
+            
+            setTimeout(() => {
+              window.location.href = `/success?orderId=${orderId}`;
+            }, 1500);
+          } else if (attempts >= maxAttempts) {
+            clearInterval(checkStatus);
+            toast.error('To\'lov juda uzoq vaqt olmoqda');
+            setIsProcessing(false);
+          }
+        } catch (err) {
+          console.error('Status check error:', err);
+        }
+      }, 2000); // Har 2 sekundda tekshirish
+      
+    } else {
+      toast.error('To\'lov bajarilmadi. Status: ' + paymentIntent.status);
       setIsProcessing(false);
     }
-  };
+    
+  } catch (error) {
+    console.error('Payment error:', error);
+    toast.error('Xato: ' + error.message);
+    setIsProcessing(false);
+  }
+};
 
   return (
     <div className="min-h-screen bg-black text-white">

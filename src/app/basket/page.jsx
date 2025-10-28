@@ -72,10 +72,13 @@ export default function BasketPage() {
 
       // ✅ "/create-order" ga chaqiruv (YANGI ENDPOINT)
       const orderResponse = await axios.post(
-        'http://localhost:5006/create-order', 
+        `${process.env.NEXT_PUBLIC_API_URL}/create-orders`, 
         orderData
       );
 
+      console.log("jonkaaa:", orderResponse);
+      
+      console.log(`${process.env.NEXT_PUBLIC_API_URL}/create-orders`)
       const { orderId, clientSecret, paymentIntentId } = orderResponse.data;
 
       console.log('✅ Order yaratildi:', {
